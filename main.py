@@ -1,9 +1,11 @@
+import json
 import os
+import uuid
 from collections import defaultdict
 from datetime import datetime
 from dotenv import load_dotenv
-from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, Form, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from garminconnect import Garmin
 
@@ -11,12 +13,18 @@ load_dotenv()
 
 GARMIN_EMAIL = os.getenv("GARMIN_EMAIL")
 GARMIN_PASSWORD = os.getenv("GARMIN_PASSWORD")
+RESELL_FILE = "resell_data.json"
 
 app = FastAPI()
 templates = Jinja2Templates(directory="templates")
 
-def format_time(seconds):
-    """Formatte des secondes en HH:MM:SS ou MM:SS"""
+
+# ==========================================
+# MODULE GARMIN / COURSE À PIED
+# ==========================================
+
+def format_time(seconds: float) -> str:
+    """Formatte des secondes en HH:MM:SS ou MM:SS."""
     hours = int(seconds // 3600)
     minutes = int((seconds % 3600) // 60)
     secs = int(seconds % 60)
@@ -24,21 +32,21 @@ def format_time(seconds):
         return f"{hours:02d}:{minutes:02d}:{secs:02d}"
     return f"{minutes:02d}:{secs:02d}"
 
-def get_garmin_data(limit=200):
+
+def get_garmin_data(limit: int = 200):
     try:
         client = Garmin(GARMIN_EMAIL, GARMIN_PASSWORD)
         client.login()
         raw_activities = client.get_activities(0, limit)
-        
+
         activities = []
         yearly_stats = defaultdict(lambda: {
-            "count": 0, 
-            "km": 0.0, 
+            "count": 0,
+            "km": 0.0,
             "hours": 0.0,
             "monthly_km": [0.0] * 12
         })
 
-        # Variables pour tracker les meilleurs temps calculés
         best_5k = float('inf')
         best_10k = float('inf')
         best_half = float('inf')
@@ -49,7 +57,7 @@ def get_garmin_data(limit=200):
             date_str = act.get("startTimeLocal", "")[:10]
             if not date_str:
                 continue
-                
+
             dt = datetime.strptime(date_str, "%Y-%m-%d")
             year = str(dt.year)
             month_idx = dt.month - 1
@@ -59,7 +67,6 @@ def get_garmin_data(limit=200):
             dist_km = round(dist_m / 1000, 2)
             duration_min = round(duration_sec / 60)
 
-            # Identification du type de sport
             if "running" in raw_type or "run" in raw_type:
                 act_type = "Running"
                 is_run = True
@@ -77,38 +84,31 @@ def get_garmin_data(limit=200):
                 is_run = False
 
             if is_run and dist_km > 0 and duration_sec > 0:
-                # Statistiques annuelles (Course à pied uniquement)
                 yearly_stats[year]["count"] += 1
                 yearly_stats[year]["km"] += dist_km
                 yearly_stats[year]["hours"] += duration_sec / 3600
                 yearly_stats[year]["monthly_km"][month_idx] += dist_km
 
-                # Detection automatique des meilleurs chronos
-                # 5k (entre 4.9 km et 5.5 km)
                 if 4.9 <= dist_km <= 5.5:
                     time_5k = duration_sec * (5.0 / dist_km)
                     if time_5k < best_5k:
                         best_5k = time_5k
 
-                # 10k (entre 9.8 km et 10.8 km)
                 if 9.8 <= dist_km <= 10.8:
                     time_10k = duration_sec * (10.0 / dist_km)
                     if time_10k < best_10k:
                         best_10k = time_10k
 
-                # Semi-Marathon (entre 20.5 km et 22.0 km)
                 if 20.5 <= dist_km <= 22.0:
                     time_half = duration_sec * (21.0975 / dist_km)
                     if time_half < best_half:
                         best_half = time_half
 
-                # Marathon (entre 41.5 km et 43.5 km)
                 if 41.5 <= dist_km <= 43.5:
                     time_marathon = duration_sec * (42.195 / dist_km)
                     if time_marathon < best_marathon:
                         best_marathon = time_marathon
 
-            # Allure moyenne (min/km)
             pace_str = ""
             if dist_km > 0 and duration_min > 0:
                 pace = duration_min / dist_km
@@ -128,7 +128,6 @@ def get_garmin_data(limit=200):
                 "year": year
             })
 
-        # Formater les records calculés
         records = {
             "5k": format_time(best_5k) if best_5k != float('inf') else "--:--",
             "10k": format_time(best_10k) if best_10k != float('inf') else "--:--",
@@ -152,18 +151,43 @@ def get_garmin_data(limit=200):
         empty_prs = {"5k": "--:--", "10k": "--:--", "half_marathon": "--:--", "marathon": "--:--"}
         return {}, [], empty_prs
 
+
+# ==========================================
+# MODULE ACHAT / REVENTE (WHATNOT -> VINTED)
+# ==========================================
+
+def load_resell_items():
+    if not os.path.exists(RESELL_FILE):
+        return []
+    with open(RESELL_FILE, "r", encoding="utf-8") as f:
+        try:
+            return json.load(f)
+        except json.JSONDecodeError:
+            return []
+
+
+def save_resell_items(items):
+    with open(RESELL_FILE, "w", encoding="utf-8") as f:
+        json.dump(items, f, indent=4, ensure_ascii=False)
+
+
+# ==========================================
+# ROUTES FASTAPI
+# ==========================================
+
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request):
     return templates.TemplateResponse(request=request, name="index.html")
+
 
 @app.get("/running", response_class=HTMLResponse)
 def running_page(request: Request):
     yearly_stats, activities, records = get_garmin_data(limit=200)
     current_year = str(datetime.now().year)
-    
+
     return templates.TemplateResponse(
-        request=request, 
-        name="running.html", 
+        request=request,
+        name="running.html",
         context={
             "yearly_stats": yearly_stats,
             "activities": activities,
@@ -171,3 +195,79 @@ def running_page(request: Request):
             "current_year": current_year
         }
     )
+
+
+@app.get("/resell", response_class=HTMLResponse)
+def resell_page(request: Request):
+    items = load_resell_items()
+
+    total_invested = sum(item["buy_price"] for item in items)
+    total_revenue = sum(item["sell_price"] for item in items if item["status"] == "Vendu")
+    net_profit = sum(
+        (item["sell_price"] - item["buy_price"])
+        for item in items if item["status"] == "Vendu"
+    )
+    stock_value = sum(
+        item["buy_price"]
+        for item in items if item["status"] != "Vendu"
+    )
+
+    stats = {
+        "total_invested": round(total_invested, 2),
+        "total_revenue": round(total_revenue, 2),
+        "net_profit": round(net_profit, 2),
+        "stock_value": round(stock_value, 2),
+        "count_transit": sum(1 for i in items if i["status"] == "En transit"),
+        "count_stock": sum(1 for i in items if i["status"] == "Chez moi"),
+        "count_sold": sum(1 for i in items if i["status"] == "Vendu")
+    }
+
+    return templates.TemplateResponse(
+        request=request,
+        name="resell.html",
+        context={"items": items, "stats": stats}
+    )
+
+
+@app.post("/resell/add")
+def add_resell_item(
+    name: str = Form(...),
+    buy_price: float = Form(...),
+    status: str = Form("En transit"),
+    sell_price: float = Form(0.0)
+):
+    items = load_resell_items()
+    items.insert(0, {
+        "id": str(uuid.uuid4())[:8],
+        "name": name,
+        "buy_price": round(buy_price, 2),
+        "status": status,
+        "sell_price": round(sell_price, 2) if status == "Vendu" else 0.0,
+        "date_added": datetime.now().strftime("%Y-%m-%d")
+    })
+    save_resell_items(items)
+    return RedirectResponse(url="/resell", status_code=303)
+
+
+@app.post("/resell/update/{item_id}")
+def update_resell_item(
+    item_id: str,
+    status: str = Form(...),
+    sell_price: float = Form(0.0)
+):
+    items = load_resell_items()
+    for item in items:
+        if item["id"] == item_id:
+            item["status"] = status
+            item["sell_price"] = round(sell_price, 2) if status == "Vendu" else 0.0
+            break
+    save_resell_items(items)
+    return RedirectResponse(url="/resell", status_code=303)
+
+
+@app.post("/resell/delete/{item_id}")
+def delete_resell_item(item_id: str):
+    items = load_resell_items()
+    items = [i for i in items if i["id"] != item_id]
+    save_resell_items(items)
+    return RedirectResponse(url="/resell", status_code=303)

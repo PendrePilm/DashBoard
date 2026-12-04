@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="fr" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Achat / Revente Vêtements</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-950 text-gray-100 min-h-screen p-6 font-sans">
+    <div class="max-w-5xl mx-auto space-y-8">
+        
+        <!-- Navigation -->
+        <div>
+            <a href="/" class="inline-flex items-center text-xs font-semibold text-gray-400 hover:text-white transition-colors">
+                &larr; Retour au Dashboard
+            </a>
+        </div>
+
+        <!-- En-tête -->
+        <header class="pb-6 border-b border-gray-800">
+            <h1 class="text-3xl font-extrabold text-white tracking-tight">👕 Suivi Achat / Revente</h1>
+            <p class="text-sm text-gray-400 mt-1">Gestion des achats Whatnot, stock en transit et ventes Vinted</p>
+        </header>
+
+        <!-- Cartes de Totaux -->
+        <section class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div class="bg-gray-900 border border-gray-800 rounded-xl p-5 shadow-lg">
+                <p class="text-xs font-medium text-gray-400 uppercase">Total Dépensé</p>
+                <p class="text-2xl font-black text-red-400 mt-1">{{ stats.total_invested }} €</p>
+                <p class="text-xs text-gray-500 mt-1">Tous achats confondus</p>
+            </div>
+            <div class="bg-gray-900 border border-gray-800 rounded-xl p-5 shadow-lg">
+                <p class="text-xs font-medium text-gray-400 uppercase">Total Encaissé</p>
+                <p class="text-2xl font-black text-blue-400 mt-1">{{ stats.total_revenue }} €</p>
+                <p class="text-xs text-gray-500 mt-1">{{ stats.count_sold }} article(s) vendu(s)</p>
+            </div>
+            <div class="bg-gray-900 border border-emerald-500/30 rounded-xl p-5 shadow-lg">
+                <p class="text-xs font-medium text-emerald-400 uppercase">Bénéfice Net (Vendus)</p>
+                <p class="text-2xl font-black {% if stats.net_profit >= 0 %}text-emerald-400{% else %}text-red-400{% endif %} mt-1">
+                    {% if stats.net_profit > 0 %}+{% endif %}{{ stats.net_profit }} €
+                </p>
+                <p class="text-xs text-gray-500 mt-1">Marge réelle dégagée</p>
+            </div>
+            <div class="bg-gray-900 border border-amber-500/30 rounded-xl p-5 shadow-lg">
+                <p class="text-xs font-medium text-amber-400 uppercase">Stock Dormant</p>
+                <p class="text-2xl font-black text-amber-400 mt-1">{{ stats.stock_value }} €</p>
+                <p class="text-xs text-gray-500 mt-1">{{ stats.count_transit }} transit · {{ stats.count_stock }} chez moi</p>
+            </div>
+        </section>
+
+        <!-- Formulaire d'ajout rapide -->
+        <section class="bg-gray-900 border border-gray-800 rounded-2xl p-6 shadow-xl">
+            <h2 class="text-sm font-bold text-white uppercase tracking-wider mb-4">➕ Ajouter un article acheté</h2>
+            <form action="/resell/add" method="POST" class="grid grid-cols-1 sm:grid-cols-12 gap-4 items-end">
+                <div class="sm:col-span-5">
+                    <label class="block text-xs text-gray-400 mb-1">Article / Descriptif</label>
+                    <input type="text" name="name" required placeholder="Ex: Sweat Nike Vintage gris L"
+                           class="w-full bg-gray-950 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none">
+                </div>
+                <div class="sm:col-span-2">
+                    <label class="block text-xs text-gray-400 mb-1">Prix Achat (€)</label>
+                    <input type="number" step="0.01" name="buy_price" required placeholder="12.50"
+                           class="w-full bg-gray-950 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none">
+                </div>
+                <div class="sm:col-span-3">
+                    <label class="block text-xs text-gray-400 mb-1">Statut</label>
+                    <select name="status" id="addStatus" onchange="toggleAddSellPrice()"
+                            class="w-full bg-gray-950 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:border-blue-500 focus:outline-none">
+                        <option value="En transit">🚚 En transit</option>
+                        <option value="Chez moi">🏠 Chez moi</option>
+                        <option value="Vendu">✅ Vendu</option>
+                    </select>
+                </div>
+                <div class="sm:col-span-2" id="addSellPriceDiv" style="display: none;">
+                    <label class="block text-xs text-gray-400 mb-1">Prix Vente (€)</label>
+                    <input type="number" step="0.01" name="sell_price" value="0"
+                           class="w-full bg-gray-950 border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none">
+                </div>
+                <div class="sm:col-span-2">
+                    <button type="submit" class="w-full bg-blue-600 hover:bg-blue-500 text-white font-semibold text-sm py-2 px-4 rounded-lg transition-colors">
+                        Ajouter
+                    </button>
+                </div>
+            </form>
+        </section>
+
+        <!-- Tableau des articles -->
+        <section class="bg-gray-900 border border-gray-800 rounded-2xl overflow-hidden shadow-xl">
+            <div class="p-5 border-b border-gray-800 flex justify-between items-center">
+                <h2 class="text-sm font-bold text-white uppercase tracking-wider">📦 Inventaire & Ventes ({{ items|length }})</h2>
+            </div>
+            
+            <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                    <thead>
+                        <tr class="border-b border-gray-800 text-xs uppercase text-gray-400 bg-gray-950/50">
+                            <th class="p-4">Article</th>
+                            <th class="p-4">Achat</th>
+                            <th class="p-4">Statut & Vente</th>
+                            <th class="p-4">Marge</th>
+                            <th class="p-4 text-right">Action</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-gray-800 text-sm">
+                        {% for item in items %}
+                        <tr class="hover:bg-gray-800/40 transition-colors">
+                            <td class="p-4">
+                                <p class="font-bold text-white">{{ item.name }}</p>
+                                <p class="text-xs text-gray-500">Ajouté le {{ item.date_added }}</p>
+                            </td>
+                            <td class="p-4 font-semibold text-red-400">
+                                {{ item.buy_price }} €
+                            </td>
+                            <td class="p-4">
+                                <form action="/resell/update/{{ item.id }}" method="POST" class="flex flex-wrap items-center gap-2">
+                                    <select name="status" onchange="this.form.submit()"
+                                            class="bg-gray-950 border border-gray-700 rounded-lg px-2.5 py-1.5 text-xs font-medium
+                                            {% if item.status == 'En transit' %}text-amber-400 border-amber-500/30
+                                            {% elif item.status == 'Chez moi' %}text-blue-400 border-blue-500/30
+                                            {% else %}text-emerald-400 border-emerald-500/30{% endif %}">
+                                        <option value="En transit" {% if item.status == 'En transit' %}selected{% endif %}>🚚 En transit</option>
+                                        <option value="Chez moi" {% if item.status == 'Chez moi' %}selected{% endif %}>🏠 Chez moi</option>
+                                        <option value="Vendu" {% if item.status == 'Vendu' %}selected{% endif %}>✅ Vendu</option>
+                                    </select>
+
+                                    {% if item.status == 'Vendu' %}
+                                    <div class="flex items-center gap-1">
+                                        <input type="number" step="0.01" name="sell_price" value="{{ item.sell_price }}"
+                                               class="w-20 bg-gray-950 border border-emerald-500/40 rounded-lg px-2 py-1 text-xs text-emerald-400 font-bold">
+                                        <span class="text-xs text-gray-400">€</span>
+                                        <button type="submit" class="bg-emerald-600/20 hover:bg-emerald-600/40 text-emerald-400 border border-emerald-500/30 rounded px-2 py-1 text-xs">
+                                            OK
+                                        </button>
+                                    </div>
+                                    {% else %}
+                                    <input type="hidden" name="sell_price" value="0">
+                                    {% endif %}
+                                </form>
+                            </td>
+                            <td class="p-4 font-bold">
+                                {% if item.status == 'Vendu' %}
+                                    {% set margin = (item.sell_price - item.buy_price) | round(2) %}
+                                    <span class="{% if margin >= 0 %}text-emerald-400{% else %}text-red-400{% endif %}">
+                                        {% if margin > 0 %}+{% endif %}{{ margin }} €
+                                    </span>
+                                {% else %}
+                                    <span class="text-gray-600 text-xs italic">En attente</span>
+                                {% endif %}
+                            </td>
+                            <td class="p-4 text-right">
+                                <form action="/resell/delete/{{ item.id }}" method="POST" onsubmit="return confirm('Supprimer cet article ?');">
+                                    <button type="submit" class="text-gray-500 hover:text-red-400 text-xs font-medium transition-colors">
+                                        Supprimer
+                                    </button>
+                                </form>
+                            </td>
+                        </tr>
+                        {% else %}
+                        <tr>
+                            <td colspan="5" class="p-8 text-center text-gray-500 text-sm">
+                                Aucun article enregistré pour le moment.
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+    </div>
+
+    <script>
+        function toggleAddSellPrice() {
+            const status = document.getElementById('addStatus').value;
+            const sellDiv = document.getElementById('addSellPriceDiv');
+            sellDiv.style.display = (status === 'Vendu') ? 'block' : 'none';
+        }
+    </script>
+</body>
+</html>
